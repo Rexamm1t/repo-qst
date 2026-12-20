@@ -1,0 +1,39 @@
+name: gen amalgam.db.zst
+
+on:
+  schedule:
+    - cron: '0 * * * *'
+  push:
+    branches: [ main ]
+    paths:
+      - 'qsp/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-db:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install zstd
+        run: sudo apt-get update && sudo apt-get install -y zstd
+
+      - name: Generate amalgam.db.zst
+        run: python3 scripts/gen_db.py
+
+      - name: Commit and push updated index
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@https://github.com"
+          git add amalgam.db.zst
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(db): update amalgam.db.zst [skip ci]"
+            git push
+          else
+            echo "No changes in amalgam.db.zst"
+          fi
+
