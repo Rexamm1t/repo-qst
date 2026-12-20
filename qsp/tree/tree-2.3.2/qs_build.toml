@@ -6,8 +6,8 @@ deps = []
 build_deps = []
 
 [source]
-type = "Source"
-url = "https://githubusercontent.com/Rexamm1t/repo-qst/main/distfiles/6b/tree-2.3.2.tgz"
+type = "source"
+url = "https://raw.githubusercontent.com/Rexamm1t/repo-qst/main/distfiles/6b/tree-2.3.2.tgz"
 sha256 = "6b941dd6cbecfb4d3250700e4d0d8e0c251488981dd4868b98d744234300e21"
 prepare = []
 build = ["make -j$MAKE_JOBS"]
