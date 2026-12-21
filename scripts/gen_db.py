@@ -42,6 +42,14 @@ for data, kind, arch, rel_path in packages:
     lines.append(f'deps = {data.get("deps", [])}')
     lines.append(f'build_deps = {data.get("build_deps", [])}')
     lines.append("")
+    use_tbl = data.get("use", {})
+    for flag_name, rule in use_tbl.items():
+        lines.append(f"[packages.use.{flag_name}]")
+        lines.append(f"default = {'true' if rule.get('default', False) else 'false'}")
+        lines.append(f"deps = {rule.get('deps', [])}")
+        lines.append(f"enable_args = {rule.get('enable_args', [])}")
+        lines.append(f"disable_args = {rule.get('disable_args', [])}")
+
 
 Path("amalgam.db.toml").write_text("\n".join(lines), encoding="utf-8")
 subprocess.run(["zstd", "-f", "-3", "amalgam.db.toml", "-o", "amalgam.db.zst"], check=True)
