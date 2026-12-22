@@ -1,4 +1,4 @@
-import os, tarfile, tomllib, subprocess
+import json, os, tarfile, tomllib, subprocess
 from pathlib import Path
 
 packages = []
@@ -14,13 +14,13 @@ for qsp_path in sorted(Path("qsp").rglob("*.qsp")):
         data = tomllib.loads(tar.extractfile(manifest_member).read().decode("utf-8"))
 
     rel_path = qsp_path.as_posix()
-    src_type = data.get("source", {}).get("type", "Source")
+    src_type = data.get("source", {}).get("type", "source").lower()
 
-    if src_type == "Binary":
+    if src_type == "binary":
         kind = "qbin"
         parts = rel_path.split("/")
-        arch = f'"{parts[2]}"' if len(parts) >= 3 and parts[1] == "bin" else '"x86_64"'
-    elif src_type == "Meta":
+        arch = parts[2] if len(parts) >= 3 and parts[1] == "bin" else "x86_64"
+    elif src_type == "meta":
         kind = "qmet"
         arch = None
     else:
@@ -32,24 +32,24 @@ for qsp_path in sorted(Path("qsp").rglob("*.qsp")):
 lines = []
 for data, kind, arch, rel_path in packages:
     lines.append("[[packages]]")
-    lines.append(f'name = "{data["name"]}"')
-    lines.append(f'version = "{data["version"]}"')
-    lines.append(f'level = {data.get("level", 0)}')
-    lines.append(f'kind = "{kind}"')
+    lines.append(f"name = {json.dumps(data['name'])}")
+    lines.append(f"version = {json.dumps(data['version'])}")
+    lines.append(f"level = {data.get('level', 0)}")
+    lines.append(f"kind = {json.dumps(kind)}")
     if arch:
-        lines.append(f'arch = {arch}')
-    lines.append(f'qsp_rel_path = "{rel_path}"')
-    lines.append(f'deps = {data.get("deps", [])}')
-    lines.append(f'build_deps = {data.get("build_deps", [])}')
+        lines.append(f"arch = {json.dumps(arch)}")
+    lines.append(f"qsp_rel_path = {json.dumps(rel_path)}")
+    lines.append(f"deps = {json.dumps(data.get('deps', []))}")
+    lines.append(f"build_deps = {json.dumps(data.get('build_deps', []))}")
     lines.append("")
-    use_tbl = data.get("use", {})
-    for flag_name, rule in use_tbl.items():
-        lines.append(f"[packages.use.{flag_name}]")
-        lines.append(f"default = {'true' if rule.get('default', False) else 'false'}")
-        lines.append(f"deps = {rule.get('deps', [])}")
-        lines.append(f"enable_args = {rule.get('enable_args', [])}")
-        lines.append(f"disable_args = {rule.get('disable_args', [])}")
 
+    for flag_name, rule in data.get("use", {}).items():
+        lines.append(f"[packages.use.{json.dumps(flag_name)}]")
+        lines.append(f"default = {'true' if rule.get('default', False) else 'false'}")
+        lines.append(f"deps = {json.dumps(rule.get('deps', []))}")
+        lines.append(f"enable_args = {json.dumps(rule.get('enable_args', []))}")
+        lines.append(f"disable_args = {json.dumps(rule.get('disable_args', []))}")
+        lines.append("")
 
 Path("amalgam.db.toml").write_text("\n".join(lines), encoding="utf-8")
 subprocess.run(["zstd", "-f", "-3", "amalgam.db.toml", "-o", "amalgam.db.zst"], check=True)
