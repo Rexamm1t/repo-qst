@@ -1,0 +1,264 @@
+#!/bin/sh
+set -eu
+
+get_toml_val() {
+    file="$1"
+    key="$2"
+    grep -E "^[[:space:]]*${key}[[:space:]]*=" "$file" \
+        | head -n 1 \
+        | sed -E 's/^[^=]+=[[:space:]]*["'\'']?([^"'\''#]+)["'\'']?.*/\1/' \
+        | xargs
+}
+
+strip_tar_suffix() {
+    f="$1"
+    for suffix in .tar.gz .tar.xz .tar.bz2 .tar.zst .tgz .tbz2 .txz .tar; do
+        case "$f" in
+            *"$suffix")
+                printf '%s' "${f%"$suffix"}"
+                return
+                ;;
+        esac
+    done
+    printf '%s' "$f"
+}
+
+prep() (
+    TMP_DIR=$(mktemp -d)
+    trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+
+    find . -name qs_build.toml -type f 2>/dev/null > "${TMP_DIR}/tomls" || :
+
+    if [ ! -s "${TMP_DIR}/tomls" ]; then
+        echo "[WARN] No qs_build.toml found"
+    else
+        while IFS= read -r toml; do
+            dir_path=$(dirname "$toml")
+            dir_base=$(basename "$dir_path")
+            pkg_name=$(get_toml_val "$toml" "name")
+            if [ -z "$pkg_name" ]; then pkg_name="$dir_base"; fi
+            pkg_ver=$(get_toml_val "$toml" "version")
+
+            if [ -z "$pkg_ver" ]; then
+                echo "[SKIP] $toml: version not found"
+            else
+                out_qsp="${pkg_name}-${pkg_ver}.src.qsp"
+                echo "[PACK] $dir_path -> qsp/${pkg_name}/${out_qsp}"
+                mkdir -p "qsp/${pkg_name}"
+                tar -czf "${TMP_DIR}/${out_qsp}" \
+                    --exclude="*.qsp" \
+                    --exclude="qs_bin.toml" \
+                    --exclude="qs_meta.toml" \
+                    -C "$dir_path" .
+                mv "${TMP_DIR}/${out_qsp}" "qsp/${pkg_name}/${out_qsp}"
+            fi
+        done < "${TMP_DIR}/tomls"
+    fi
+
+    find . -name qs_bin.toml -type f 2>/dev/null > "${TMP_DIR}/tomls" || :
+
+    if [ ! -s "${TMP_DIR}/tomls" ]; then
+        echo "[WARN] No qs_bin.toml found"
+    else
+        while IFS= read -r toml; do
+            dir_path=$(dirname "$toml")
+            dir_base=$(basename "$dir_path")
+            pkg_name=$(get_toml_val "$toml" "name")
+            if [ -z "$pkg_name" ]; then pkg_name="$dir_base"; fi
+            pkg_ver=$(get_toml_val "$toml" "version")
+
+            if [ -z "$pkg_ver" ]; then
+                echo "[SKIP] $toml: version not found"
+            else
+                out_qsp="${pkg_name}-${pkg_ver}.bin.qsp"
+                echo "[PACK] $dir_path -> qsp/${pkg_name}/${out_qsp}"
+                mkdir -p "qsp/${pkg_name}"
+                tar -czf "${TMP_DIR}/${out_qsp}" \
+                    --exclude="*.qsp" \
+                    --exclude="qs_build.toml" \
+                    --exclude="qs_meta.toml" \
+                    -C "$dir_path" .
+                mv "${TMP_DIR}/${out_qsp}" "qsp/${pkg_name}/${out_qsp}"
+            fi
+        done < "${TMP_DIR}/tomls"
+    fi
+
+    find . -name qs_meta.toml -type f 2>/dev/null > "${TMP_DIR}/tomls" || :
+
+    if [ ! -s "${TMP_DIR}/tomls" ]; then
+        echo "[WARN] No qs_meta.toml found"
+    else
+        while IFS= read -r toml; do
+            dir_path=$(dirname "$toml")
+            dir_base=$(basename "$dir_path")
+            pkg_name=$(get_toml_val "$toml" "name")
+            if [ -z "$pkg_name" ]; then pkg_name="$dir_base"; fi
+            pkg_ver=$(get_toml_val "$toml" "version")
+
+            if [ -z "$pkg_ver" ]; then
+                echo "[SKIP] $toml: version not found"
+            else
+                out_qsp="${pkg_name}-${pkg_ver}.meta.qsp"
+                echo "[PACK] $dir_path -> qsp/${pkg_name}/${out_qsp}"
+                mkdir -p "qsp/${pkg_name}"
+                tar -czf "${TMP_DIR}/${out_qsp}" \
+                    --exclude="*.qsp" \
+                    --exclude="qs_build.toml" \
+                    --exclude="qs_bin.toml" \
+                    -C "$dir_path" .
+                mv "${TMP_DIR}/${out_qsp}" "qsp/${pkg_name}/${out_qsp}"
+            fi
+        done < "${TMP_DIR}/tomls"
+    fi
+
+    echo "[PREP] Done."
+)
+
+del() (
+    TMP_DIR=$(mktemp -d)
+    trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+
+    if [ -d qsp ]; then
+        for manifest in qs_build.toml qs_bin.toml qs_meta.toml; do
+            find qsp -name "$manifest" -type f 2>/dev/null > "${TMP_DIR}/tomls" || :
+            while IFS= read -r toml; do
+                echo "[REMOVE] $toml"
+                rm -f "$toml"
+            done < "${TMP_DIR}/tomls"
+        done
+    fi
+
+    if [ -d distfiles ]; then
+        for manifest in qs_build.toml qs_bin.toml qs_meta.toml; do
+            find distfiles -name "$manifest" -type f 2>/dev/null > "${TMP_DIR}/tomls" || :
+            while IFS= read -r toml; do
+                echo "[REMOVE] $toml"
+                rm -f "$toml"
+            done < "${TMP_DIR}/tomls"
+        done
+    fi
+
+    echo "[DEL] Done."
+)
+
+sha_check() (
+    distfiles_dir="${1:-distfiles}"
+    qsp_dir="${2:-qsp}"
+
+    if [ ! -d "$distfiles_dir" ]; then
+        echo "[ERROR] distfiles directory not found: $distfiles_dir" >&2
+        exit 1
+    fi
+
+    if [ ! -d "$qsp_dir" ]; then
+        echo "[ERROR] qsp directory not found: $qsp_dir" >&2
+        exit 1
+    fi
+
+    mismatches_file=$(mktemp)
+    trap 'rm -f "$mismatches_file"' EXIT INT TERM
+
+    checked=0
+
+    for tarball in "$distfiles_dir"/*/*; do
+        if [ ! -f "$tarball" ]; then
+            continue
+        fi
+
+        base=$(basename "$tarball")
+        pkg=$(strip_tar_suffix "$base")
+
+        if [ "$pkg" = "$base" ]; then
+            continue
+        fi
+
+        subdir=$(basename "$(dirname "$tarball")")
+        actual_sha=$(sha256sum "$tarball" | awk '{print $1}')
+        actual_prefix=$(printf '%s' "$actual_sha" | cut -c1-2)
+
+        if [ "$actual_prefix" != "$subdir" ]; then
+            echo "[FAIL] $base: path prefix='$subdir' but real sha prefix='$actual_prefix'"
+            printf '%s: %s\n' "$base" "$actual_sha" >> "$mismatches_file"
+            continue
+        fi
+
+        qsp=""
+        for candidate in "$qsp_dir"/*/"${pkg}.src.qsp"; do
+            if [ -f "$candidate" ]; then
+                qsp="$candidate"
+                break
+            fi
+        done
+
+        if [ -z "$qsp" ]; then
+            echo "[SKIP] $base: no matching ${pkg}.src.qsp under ${qsp_dir}/*/"
+            continue
+        fi
+
+        checked=$((checked + 1))
+
+        tmp=$(mktemp -d)
+        if ! tar -xzf "$qsp" -C "$tmp" 2>/dev/null; then
+            rm -rf "$tmp"
+            echo "[ERROR] $base: failed to unpack $qsp"
+            continue
+        fi
+
+        toml="$tmp/qs_build.toml"
+        if [ ! -f "$toml" ]; then
+            rm -rf "$tmp"
+            echo "[SKIP] $base: no qs_build.toml in $qsp"
+            continue
+        fi
+
+        claimed_sha=$(get_toml_val "$toml" "sha256")
+        rm -rf "$tmp"
+
+        if [ -z "$claimed_sha" ]; then
+            echo "[SKIP] $base: no sha256 field in qs_build.toml"
+            continue
+        fi
+
+        if [ "$actual_sha" = "$claimed_sha" ]; then
+            echo "[OK]   $base"
+        else
+            echo "[FAIL] $base: claimed=$claimed_sha actual=$actual_sha"
+            printf '%s: %s\n' "$base" "$actual_sha" >> "$mismatches_file"
+        fi
+    done
+
+    echo ""
+
+    if [ "$checked" -eq 0 ]; then
+        echo "[WARN] No tarballs matched any .src.qsp"
+    fi
+
+    if [ -s "$mismatches_file" ]; then
+        echo "=== Mismatched tarballs (real sha) ==="
+        cat "$mismatches_file"
+        exit 1
+    fi
+
+    echo "[OK] All sha checks passed."
+)
+
+main() {
+    case "${1:-}" in
+        "")
+            prep
+            del
+            ;;
+        sha)
+            sha_check "${2:-distfiles}" "${3:-qsp}"
+            ;;
+        -h|--help)
+            printf 'Usage: %s [sha [distfiles_dir [qsp_dir]]]\n' "$0"
+            ;;
+        *)
+            echo "Unknown argument: $1" >&2
+            exit 1
+            ;;
+    esac
+}
+
+main "$@"
